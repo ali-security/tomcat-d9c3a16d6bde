@@ -65,6 +65,8 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     private final Stream stream;
     private SendfileData sendfileData = null;
     private SendfileState sendfileState = null;
+    // True while this processor is registered as a waiting processor. Only modified while holding processLock.
+    private volatile boolean waiting = false;
 
     static {
         H2_PSEUDO_HEADERS_REQUEST.add(":method");
@@ -92,7 +94,7 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                  * replaced it should not be used for processing any further events. When it is known that processing is
                  * going to be a NO-OP, exit early.
                  */
-                if (!stream.equals(handler.getStream(stream.getIdAsInt()))) {
+                if (!waiting && !stream.equals(handler.getStream(stream.getIdAsInt()))) {
                     return;
                 }
                 // HTTP/2 equivalent of AbstractConnectionHandler#process() without the
@@ -114,8 +116,10 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
                     }
 
                     if (state == SocketState.LONG) {
+                        waiting = true;
                         handler.getProtocol().getHttp11Protocol().addWaitingProcessor(this);
                     } else if (state == SocketState.CLOSED) {
+                        waiting = false;
                         handler.getProtocol().getHttp11Protocol().removeWaitingProcessor(this);
                         if (!stream.isInputFinished() && getErrorState().isIoAllowed()) {
                             // The request has been processed but the request body has not been
@@ -446,6 +450,11 @@ class StreamProcessor extends AbstractProcessor implements NonPipeliningProcesso
     @Override
     protected Object getStreamID() {
         return stream.getIdAsString().toString();
+    }
+
+
+    Stream getStream() {
+        return stream;
     }
 
 
